@@ -1,128 +1,71 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Magazyn Web – skaner aparatem</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<base target="_top">
+<title>Magazyn Web – skaner telefonu</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:16px;background:#101828;color:#f8fafc;font:16px Arial,sans-serif}
-main{max-width:680px;margin:auto}h1{font-size:22px;margin:8px 0 6px}.muted{color:#cbd5e1;font-size:14px;line-height:1.45}
-video{display:block;width:100%;height:auto;min-height:240px;max-height:62vh;object-fit:contain;background:#000;border-radius:12px;margin:14px 0}
-button{border:0;border-radius:9px;padding:13px 16px;font-weight:700;font-size:16px;background:#2563eb;color:#fff}
-button.secondary{background:#475467}.row{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
-#status{padding:12px;border:1px solid #475467;border-radius:9px;margin-top:12px;line-height:1.4}
-input{width:100%;padding:12px;border-radius:8px;border:1px solid #64748b;font-size:18px;margin-top:8px}
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#f3f6fb;color:#172033;font:16px Arial,sans-serif}
+main{max-width:560px;margin:0 auto;background:#fff;border:1px solid #e1e7f0;border-radius:16px;padding:18px;box-shadow:0 8px 25px #14233b12}
+h1{font-size:21px;margin:0 0 8px}.muted{color:#667085;font-size:13px;line-height:1.45}
+button{border:0;border-radius:9px;padding:12px 16px;background:#2457d6;color:#fff;font-weight:700;font-size:15px;margin:6px 6px 6px 0}
+button.secondary{background:#eaf0ff;color:#2457d6}video{width:100%;max-height:55vh;background:#111;border-radius:12px;margin-top:12px}
+#status{padding:10px;border-radius:9px;background:#f1f5fb;margin-top:12px;font-size:13px;line-height:1.4}
+#last{font-size:22px;font-weight:700;word-break:break-all;margin:12px 0}
 </style>
-<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 </head>
 <body>
 <main>
-<h1>Skaner Magazyn Web</h1>
-<p class="muted">Skanowanie przez aparat telefonu z użyciem natywnego rozpoznawania kodów przeglądarki, jeśli jest dostępne. W przeciwnym razie używany jest dekoder zapasowy.</p>
-<video id="preview" playsinline muted autoplay></video>
-<div class="row"><button id="start">Uruchom aparat</button><button id="stop" class="secondary">Zatrzymaj</button></div>
-<p class="muted">EAN-13, EAN-8, UPC, Code 128/39/93, ITF, Codabar, QR, Data Matrix, PDF417 i Aztec — zależnie od obsługi przeglądarki/dekodera.</p>
-<label for="manual" class="muted">Kod ręcznie:</label>
-<input id="manual" autocomplete="off" placeholder="EAN / QR / SKU">
-<div class="row"><button id="send">Przekaż kod do magazynu</button></div>
-<div id="status" role="status">Naciśnij „Uruchom aparat”.</div>
+<h1>Magazyn Web – skaner telefonu</h1>
+<p class="muted">Telefon jest połączony z komputerem. Skieruj tylną kamerę na kod. Odczyty będą wysyłane do aktywnego pola na komputerze.</p>
+<button id="start" onclick="startScan()">Uruchom aparat</button>
+<button class="secondary" onclick="stopScan()">Zatrzymaj</button>
+<video id="video" playsinline muted></video>
+<div id="last"></div><div id="status">Oczekiwanie na uruchomienie aparatu.</div>
 </main>
 <script>
-(function(){
-  const token=new URLSearchParams(location.search).get('token')||'';
-  const video=document.getElementById('preview'), status=document.getElementById('status'), manual=document.getElementById('manual');
-  let stream=null, detector=null, reader=null, controls=null, active=false, sent=false, raf=0, busy=false;
-  const say=s=>status.textContent=s;
-  const nativeFormats=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar','qr_code','data_matrix','pdf417','aztec'];
-  function stop(){
-    active=false;cancelAnimationFrame(raf);raf=0;busy=false;
-    try{if(controls&&controls.stop)controls.stop()}catch(e){}
-    controls=null;
-    try{if(reader&&reader.reset)reader.reset()}catch(e){}
-    reader=null;detector=null;
-    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
-    if(video.srcObject){try{video.srcObject.getTracks().forEach(t=>t.stop())}catch(e){} video.srcObject=null}
-    video.pause();
-  }
-  function send(code){
-    code=String(code||'').trim();
-    if(!code){say('Nie odczytano kodu.');return}
-    if(sent)return;
-    if(!window.opener||window.opener.closed){say('Nie znaleziono otwartego Magazynu Web. Uruchom skaner z przycisku w magazynie.');return}
-    sent=true;window.opener.postMessage({type:'MW_SCANNER_RESULT',token:token,code:code},'*');
-    say('Odczytano i przekazano kod: '+code);stop();
-    setTimeout(()=>{try{window.close()}catch(e){}},900);
-  }
-  async function nativeScan(){
-    const loop=async()=>{
-      if(!active||!detector)return;
-      if(!busy&&video.readyState>=2){
-        busy=true;
-        try{const hits=await detector.detect(video);if(hits&&hits.length){send(hits[0].rawValue);return}}
-        catch(e){}
-        busy=false;
-      }
-      if(active)raf=requestAnimationFrame(loop);
-    };
-    raf=requestAnimationFrame(loop);
-  }
-  async function start(){
-    stop();sent=false;
-    if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('Aparat wymaga HTTPS i obsługi getUserMedia.');return}
-    try{
-      say('Uruchamiam aparat…');
-      stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
-      video.srcObject=stream;await video.play();active=true;
-      if('BarcodeDetector' in window){
-        try{
-          const supported=await BarcodeDetector.getSupportedFormats();
-          const formats=nativeFormats.filter(f=>supported.includes(f));
-          if(formats.length){
-            detector=new BarcodeDetector({formats});
-            say('Aparat działa. Używam natywnego skanera przeglądarki ('+formats.join(', ')+').');
-            nativeScan();return;
-          }
-        }catch(e){}
-      }
-      // Fallback: ZXing on the already-running video stream, without opening a second camera.
-      if(window.ZXing&&ZXing.BrowserMultiFormatReader){
-        const hints=new Map();
-        hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
-        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
-          ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,
-          ZXing.BarcodeFormat.UPC_E,ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,
-          ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.CODABAR,
-          ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX,ZXing.BarcodeFormat.PDF_417,
-          ZXing.BarcodeFormat.AZTEC
-        ]);
-        reader=new ZXing.BrowserMultiFormatReader(hints,250);
-        say('Aparat działa. Używam dekodera zapasowego ZXing.');
-        const tick=()=>{
-          if(!active||!reader)return;
-          if(!busy&&video.readyState>=2){
-            busy=true;
-            try{
-              const result=reader.decode(video);
-              if(result){send(result.getText());return}
-            }catch(e){}
-            busy=false;
-          }
-          if(active)raf=requestAnimationFrame(tick);
-        };
-        raf=requestAnimationFrame(tick);
-      }else{
-        say('Aparat działa, ale natywny skaner nie jest obsługiwany, a dekoder zapasowy się nie załadował.');
-      }
-    }catch(e){
-      const messages={NotAllowedError:'Brak zgody na aparat dla strony skanera.',NotFoundError:'Nie znaleziono kamery.',NotReadableError:'Aparat jest zajęty przez inną aplikację.',SecurityError:'Przeglądarka zablokowała aparat.'};
-      say(messages[e.name]||('Błąd aparatu: '+e.name+' — '+e.message));stop();
+const params = new URLSearchParams(location.search);
+const PAIR_TOKEN = params.get('token') || '';
+const ENDPOINT = params.get('endpoint') || '';
+let stream=null, detector=null, reader=null, active=false, busy=false, lastCode='', lastAt=0;
+const video=document.getElementById('video'), statusEl=document.getElementById('status');
+function status(s){statusEl.textContent=s;}
+function sendCode(code){
+  code=String(code||'').trim();if(!code)return;
+  const now=Date.now();if(code===lastCode&&now-lastAt<1300)return;
+  lastCode=code;lastAt=now;document.getElementById('last').textContent=code;
+  status('Wysyłanie kodu do komputera…');
+  const url=ENDPOINT+(ENDPOINT.includes('?')?'&':'?')+'mwscanpost=1&token='+encodeURIComponent(PAIR_TOKEN)+'&code='+encodeURIComponent(code);
+  const frame=document.createElement('iframe'); frame.name='mwscan_'+now; frame.style.display='none'; document.body.appendChild(frame);
+  const form=document.createElement('form'); form.method='GET'; form.action=url; form.target=frame.name; form.style.display='none'; document.body.appendChild(form); form.submit();
+  setTimeout(()=>{frame.remove();form.remove();status('Kod przekazany do komputera.');},900);
+}
+async function startScan(){
+  if(!PAIR_TOKEN){status('Brak kodu parowania. Wróć do komputera i zeskanuj nowy QR.');return;}
+  stopScan();
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Przeglądarka nie udostępnia aparatu.');
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+    video.srcObject=stream;await video.play();active=true;
+    if('BarcodeDetector' in window){
+      try{
+        const all=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar','qr_code','data_matrix','pdf417','aztec'];
+        const supported=await BarcodeDetector.getSupportedFormats();
+        const formats=all.filter(x=>supported.includes(x));
+        if(formats.length)detector=new BarcodeDetector({formats});
+      }catch(e){detector=null;}
     }
-  }
-  document.getElementById('start').addEventListener('click',start);
-  document.getElementById('stop').addEventListener('click',()=>{stop();say('Aparat zatrzymany.')});
-  document.getElementById('send').addEventListener('click',()=>send(manual.value));
-  manual.addEventListener('keydown',e=>{if(e.key==='Enter')send(manual.value)});
-  window.addEventListener('pagehide',stop);
-})();
+    if(!detector&&window.ZXing&&window.ZXing.BrowserMultiFormatReader){
+      try{reader=new ZXing.BrowserMultiFormatReader();}catch(e){}
+    }
+    if(detector){status('Aparat działa. Skieruj go na kod kreskowy lub QR.');const loop=async()=>{if(!active)return;try{if(video.readyState>=2){const hits=await detector.detect(video);if(hits&&hits.length)sendCode(hits[0].rawValue);}}catch(e){}if(active)requestAnimationFrame(loop);};requestAnimationFrame(loop);}
+    else if(reader){status('Skanowanie przez ZXing. Skieruj aparat na kod.');reader.decodeFromVideoElement(video,(result)=>{if(active&&result)sendCode(result.getText());});}
+    else status('Aparat działa, ale brak dekodera kodów w tej przeglądarce.');
+  }catch(e){stopScan();status('Nie można uruchomić aparatu: '+(e&&e.message||e)+'. Sprawdź uprawnienia aparatu dla Chrome.');}
+}
+function stopScan(){active=false;if(reader){try{reader.reset()}catch(e){}reader=null;}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.pause();video.srcObject=null;}
+window.addEventListener('pagehide',stopScan);
 </script>
 </body></html>
