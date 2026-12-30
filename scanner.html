@@ -32,16 +32,22 @@ const ENDPOINT = params.get('endpoint') || '';
 let stream=null, detector=null, reader=null, active=false, busy=false, lastCode='', lastAt=0;
 const video=document.getElementById('video'), statusEl=document.getElementById('status');
 function status(s){statusEl.textContent=s;}
-function sendCode(code){
+async function sendCode(code){
   code=String(code||'').trim();if(!code)return;
   const now=Date.now();if(code===lastCode&&now-lastAt<1300)return;
   lastCode=code;lastAt=now;document.getElementById('last').textContent=code;
+  if(!PAIR_TOKEN||!ENDPOINT){status('Brak tokenu lub adresu serwera. Wygeneruj nowy QR.');return;}
   status('Wysyłanie kodu do komputera…');
-  const url=ENDPOINT+(ENDPOINT.includes('?')?'&':'?')+'mwscanpost=1&token='+encodeURIComponent(PAIR_TOKEN)+'&code='+encodeURIComponent(code);
-  const frame=document.createElement('iframe'); frame.name='mwscan_'+now; frame.style.display='none'; document.body.appendChild(frame);
-  const form=document.createElement('form'); form.method='GET'; form.action=url; form.target=frame.name; form.style.display='none'; document.body.appendChild(form); form.submit();
-  setTimeout(()=>{frame.remove();form.remove();status('Kod przekazany do komputera.');},900);
+  try{
+    const body=new URLSearchParams({mwscanpost:'1',token:PAIR_TOKEN,code:code});
+    await fetch(ENDPOINT,{method:'POST',mode:'no-cors',redirect:'follow',
+      headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:body.toString()});
+    status('Żądanie wysłania zakończone. Jeśli kod nie pojawił się na komputerze, sprawdź wdrożenie Code.gs.');
+  }catch(err){
+    status('Błąd wysyłania do komputera: '+(err&&err.message||err));
+  }
 }
+
 async function startScan(){
   if(!PAIR_TOKEN){status('Brak kodu parowania. Wróć do komputera i zeskanuj nowy QR.');return;}
   stopScan();
