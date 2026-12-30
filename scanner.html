@@ -29,13 +29,16 @@ button.secondary{background:#eaf0ff;color:#2457d6}video{width:100%;max-height:55
 const params = new URLSearchParams(location.search);
 const PAIR_TOKEN = params.get('token') || '';
 const ENDPOINT = params.get('endpoint') || '';
-let stream=null, detector=null, reader=null, active=false, busy=false, lastCode='', lastAt=0;
+let stream=null, detector=null, reader=null, active=false, busy=false;
+let codeLatched=false, absentSince=0, detectorLoopBusy=false;
 const video=document.getElementById('video'), statusEl=document.getElementById('status');
 function status(s){statusEl.textContent=s;}
 async function sendCode(code){
   code=String(code||'').trim();if(!code)return;
-  const now=Date.now();if(code===lastCode&&now-lastAt<1300)return;
-  lastCode=code;lastAt=now;document.getElementById('last').textContent=code;
+  // Jeden odczyt na jedno przyłożenie kodu do kamery.
+  if(codeLatched)return;
+  codeLatched=true;absentSince=0;
+  document.getElementById('last').textContent=code;
   if(!PAIR_TOKEN||!ENDPOINT){status('Brak tokenu lub adresu serwera. Wygeneruj nowy QR.');return;}
   status('Wysyłanie kodu do komputera…');
   try{
@@ -66,12 +69,41 @@ async function startScan(){
     if(!detector&&window.ZXing&&window.ZXing.BrowserMultiFormatReader){
       try{reader=new ZXing.BrowserMultiFormatReader();}catch(e){}
     }
-    if(detector){status('Aparat działa. Skieruj go na kod kreskowy lub QR.');const loop=async()=>{if(!active)return;try{if(video.readyState>=2){const hits=await detector.detect(video);if(hits&&hits.length)sendCode(hits[0].rawValue);}}catch(e){}if(active)requestAnimationFrame(loop);};requestAnimationFrame(loop);}
-    else if(reader){status('Skanowanie przez ZXing. Skieruj aparat na kod.');reader.decodeFromVideoElement(video,(result)=>{if(active&&result)sendCode(result.getText());});}
+    if(detector){
+      status('Aparat działa. Jeden odczyt na jedno przyłożenie kodu. Odsuń kod, aby zeskanować następny.');
+      const loop=async()=>{
+        if(!active||detectorLoopBusy)return;
+        detectorLoopBusy=true;
+        try{
+          if(video.readyState>=2){
+            const hits=await detector.detect(video);
+            if(hits&&hits.length){absentSince=0;if(!codeLatched)sendCode(hits[0].rawValue);}
+            else if(codeLatched){
+              if(!absentSince)absentSince=Date.now();
+              else if(Date.now()-absentSince>=900){codeLatched=false;absentSince=0;}
+            }
+          }
+        }catch(e){}
+        detectorLoopBusy=false;
+        if(active)requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }
+    else if(reader){
+      status('Skanowanie przez ZXing. Jeden odczyt na jedno przyłożenie kodu. Odsuń kod, aby zeskanować następny.');
+      reader.decodeFromVideoElement(video,(result,err)=>{
+        if(!active)return;
+        if(result){if(!codeLatched)sendCode(result.getText());}
+        else if(codeLatched){
+          if(!absentSince)absentSince=Date.now();
+          else if(Date.now()-absentSince>=900){codeLatched=false;absentSince=0;}
+        }
+      });
+    }
     else status('Aparat działa, ale brak dekodera kodów w tej przeglądarce.');
   }catch(e){stopScan();status('Nie można uruchomić aparatu: '+(e&&e.message||e)+'. Sprawdź uprawnienia aparatu dla Chrome.');}
 }
-function stopScan(){active=false;if(reader){try{reader.reset()}catch(e){}reader=null;}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.pause();video.srcObject=null;}
+function stopScan(){active=false;codeLatched=false;absentSince=0;detectorLoopBusy=false;if(reader){try{reader.reset()}catch(e){}reader=null;}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.pause();video.srcObject=null;}
 window.addEventListener('pagehide',stopScan);
 </script>
 </body></html>
